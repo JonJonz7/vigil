@@ -80,6 +80,16 @@ def cmd_lineage(a) -> int:
 
 def cmd_demo(a) -> int:
     from . import demo
+    if a.seeds:
+        keys = ("injected", "caught_same_day", "root_named_correctly", "clean_days",
+                "incidents_on_clean_days", "total_findings", "total_incidents")
+        tot = dict.fromkeys(keys, 0)
+        for seed in range(1, a.seeds + 1):
+            r = demo.run(days=a.days, seed=seed, verbose=False)
+            for k in keys:
+                tot[k] += r[k]
+        print(json.dumps({"seeds": a.seeds, **tot}, indent=2))
+        return 0
     print(json.dumps(demo.run(days=a.days, seed=a.seed), indent=2))
     return 0
 
@@ -118,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("demo", help="30 synthetic days with 5 injected incidents")
     d.add_argument("--days", type=int, default=30)
     d.add_argument("--seed", type=int, default=11)
+    d.add_argument("--seeds", type=int, help="robustness run: score seeds 1..N and total them")
     d.set_defaults(fn=cmd_demo)
 
     try:

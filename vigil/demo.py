@@ -185,7 +185,7 @@ def score(log) -> dict:
         elif day > 5 and day not in after:
             clean_alerts.append(len(res.incidents))
     last = log[-1][1]
-    return {"days": len(log), "injected": len(INCIDENTS), "caught_same_day": sum(caught),
+    return {"days": len(log), "injected": sum(1 for d in INCIDENTS if d <= len(log)), "caught_same_day": sum(caught),
             "root_named_correctly": sum(root_ok),
             "clean_days": len(clean_alerts), "incidents_on_clean_days": sum(clean_alerts),
             "total_findings": findings, "total_incidents": incidents,
