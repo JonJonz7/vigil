@@ -55,6 +55,39 @@ Observability catches the rest.
 
 Sources: `duckdb:<file>`, `sqlite:<file>`, `files:<folder>` (CSV, Parquet, JSON).
 
+## Preflight: catch it in the pull request
+
+Scans find bad data after it lands. `vigil preflight` moves the check *left*,
+into code review. It builds your SQL models twice, before and after the PR,
+on the same source tables, and reports what the change does:
+
+- **What breaks.** Models that no longer build, including ones the PR never touched. DuckDB's binder decides, so nothing is guessed.
+- **Schema changes.** Dropped, added and retyped columns, and who reads them.
+- **Contracts.** Vigil contract rules the new version would violate.
+- **Data impact.** With a warehouse or sample file: row counts and column totals, before vs after ("revenue −5.3%, SQL unchanged; caused upstream").
+
+It posts **one** sticky comment on the PR, updated on every push, and exits
+non-zero on a block. dbt `ref()`/`source()` work. For other Jinja, point it at
+`target/compiled`.
+
+```bash
+vigil preflight --base-ref origin/main --models models --warehouse sample.duckdb --contract vigil.contract.toml
+vigil demo --preflight        # 6 realistic PRs, scored
+```
+
+GitHub Action: [examples/preflight-action.yml](examples/preflight-action.yml) (`uses: JonJonz7/vigil@main`).
+
+| Demo PR | Verdict | Why |
+|---|---|---|
+| rename `amount` → `order_amount` in stg_orders | block | `fct_daily_revenue` (not edited) no longer builds; contract column removed |
+| cast `customer_id` to VARCHAR | block | violates the stg_orders contract (BIGINT) |
+| exclude cancelled orders | warn | revenue downstream −5.3%, flagged as caused upstream |
+| refactor a model into a CTE | pass | identical schema and totals |
+| add a `channel` column | pass | FYI only |
+| inner-join payments (drops unpaid orders) | warn | rows −4.2%, revenue −4.0% |
+
+6/6 verdicts match what a careful reviewer would want.
+
 ## Measured results
 
 **The synthetic warehouse demo** (`vigil demo`): 30 daily loads into a 6-table
@@ -71,7 +104,9 @@ the next day.
 
 Seed 11 (the default) catches **5/5 on the day**, names the right **root 5/5**,
 raises **0 incidents on 15 clean days**, and groups 35 findings into 8
-incidents. The 20-seed robustness run is in [docs/DESIGN.md](docs/DESIGN.md#8-results).
+incidents. **Across 20 seeds** (`vigil demo --seeds 20`): 100/100 breaks
+caught on the day, 100/100 roots right, 4 incidents on 300 clean days (1.3%),
+and 700 findings grouped into 168 incidents.
 Thresholds were tuned while building the demo, which is why it's rerun across
 seeds it never saw.
 
@@ -86,7 +121,7 @@ irregularly-updated table. The database isn't included. It's personal data.
 
 ```bash
 uv venv --python 3.12 .venv && uv pip install -e '.[dev]'
-.venv/bin/python -m pytest -q                 # 27 tests
+.venv/bin/python -m pytest -q                 # 40 tests
 .venv/bin/python -m vigil demo                # the scorecard above
 
 vigil contract init duckdb:wh.duckdb --owner data-team > vigil.contract.toml   # then edit

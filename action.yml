@@ -1,0 +1,25 @@
+name: Vigil preflight
+description: Catch breaking SQL model changes in pull requests, before merge
+branding: {icon: shield, color: blue}
+inputs:
+  models: {description: "Folder of .sql models", default: "models"}
+  base-ref: {description: "Ref to compare against", default: "origin/${{ github.base_ref }}"}
+  warehouse: {description: "DuckDB file with source tables (enables data diff)", default: ""}
+  ddl: {description: "SQL file of CREATE TABLEs for sources (schema-only check)", default: ""}
+  contract: {description: "Vigil contract TOML", default: ""}
+  fail-on-warn: {description: "Fail on warnings too", default: "false"}
+runs:
+  using: composite
+  steps:
+    - run: pip install --quiet "${{ github.action_path }}"
+      shell: bash
+    - run: |
+        args=(--models "${{ inputs.models }}" --base-ref "${{ inputs.base-ref }}" --format md --comment)
+        [ -n "${{ inputs.warehouse }}" ] && args+=(--warehouse "${{ inputs.warehouse }}")
+        [ -n "${{ inputs.ddl }}" ] && args+=(--ddl "${{ inputs.ddl }}")
+        [ -n "${{ inputs.contract }}" ] && args+=(--contract "${{ inputs.contract }}")
+        [ "${{ inputs.fail-on-warn }}" = "true" ] && args+=(--fail-on-warn)
+        vigil preflight "${args[@]}"
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}

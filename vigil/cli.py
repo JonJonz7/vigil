@@ -78,8 +78,41 @@ def cmd_lineage(a) -> int:
     return 0
 
 
+def cmd_preflight(a) -> int:
+    from . import preflight as pf
+    if a.base_dir:
+        base = pf.load_dir(a.base_dir)
+    elif a.base_ref:
+        base = pf.load_git(a.base_ref, a.models, a.repo)
+    else:
+        print("vigil: give --base-ref (e.g. origin/main) or --base-dir", file=sys.stderr)
+        return 2
+    head = pf.load_dir(a.head_dir or a.models)
+    ddl = open(a.ddl, encoding="utf-8").read() if a.ddl else None
+    contract = ct.Contract.load(a.contract) if a.contract else (
+        ct.Contract.load("vigil.contract.toml") if os.path.exists("vigil.contract.toml") else None)
+    rep = pf.compare(base, head, a.warehouse, ddl, contract, a.threshold)
+    md = pf.markdown(rep)
+    print(md if a.format == "md" else pf.text(rep))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(md + "\n")
+    if a.comment:
+        from . import github
+        repo, number = github.pr_from_env()
+        action, cid = github.upsert_comment(md, repo, number, os.environ.get("GITHUB_TOKEN", ""))
+        print(f"[vigil] PR comment {action} ({cid})", file=sys.stderr)
+    if rep.verdict == "block" or (a.fail_on_warn and rep.verdict == "warn"):
+        return 1
+    return 0
+
+
 def cmd_demo(a) -> int:
     from . import demo
+    if a.preflight:
+        from . import preflight_demo
+        print(json.dumps(preflight_demo.run(), indent=2))
+        return 0
     if a.seeds:
         keys = ("injected", "caught_same_day", "root_named_correctly", "clean_days",
                 "incidents_on_clean_days", "total_findings", "total_incidents")
@@ -125,15 +158,31 @@ def main(argv: list[str] | None = None) -> int:
     lg.add_argument("--format", choices=["mermaid", "json"], default="mermaid")
     lg.set_defaults(fn=cmd_lineage)
 
+    pf = sub.add_parser("preflight", help="check a SQL change before merge")
+    pf.add_argument("--models", default="models", help="folder of .sql models (the PR's version)")
+    pf.add_argument("--base-ref", help="git ref to compare against, e.g. origin/main")
+    pf.add_argument("--base-dir", help="or: a folder holding the old models")
+    pf.add_argument("--head-dir", help="override the new-models folder (default: --models)")
+    pf.add_argument("--repo", default=".")
+    pf.add_argument("--warehouse", help="DuckDB file with source tables (read-only); enables data diff")
+    pf.add_argument("--ddl", help="SQL file of CREATE TABLEs for sources (schema-only check)")
+    pf.add_argument("--contract", help="Vigil contract TOML")
+    pf.add_argument("--threshold", type=float, default=0.01, help="data change to report (0.01 = 1%%)")
+    pf.add_argument("--format", choices=["text", "md"], default="text")
+    pf.add_argument("--comment", action="store_true", help="post/update the PR comment (GitHub Actions)")
+    pf.add_argument("--fail-on-warn", action="store_true")
+    pf.set_defaults(fn=cmd_preflight)
+
     d = sub.add_parser("demo", help="30 synthetic days with 5 injected incidents")
     d.add_argument("--days", type=int, default=30)
     d.add_argument("--seed", type=int, default=11)
+    d.add_argument("--preflight", action="store_true", help="the 6-pull-request preflight demo")
     d.add_argument("--seeds", type=int, help="robustness run: score seeds 1..N and total them")
     d.set_defaults(fn=cmd_demo)
 
     try:
         a = p.parse_args(argv)
         return a.fn(a)
-    except (ValueError, FileNotFoundError) as e:
+    except (ValueError, FileNotFoundError, RuntimeError) as e:
         print(f"vigil: {e}", file=sys.stderr)
         return 2

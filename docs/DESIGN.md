@@ -55,7 +55,7 @@ Grouping: a table with findings and **no ancestor with findings** is a root. Eve
 
 **Demo, seed 11 (default):** 5/5 injected breaks caught on the day, 5/5 roots right, 0 incidents on 15 clean days, 35 findings → 8 incidents.
 
-**Robustness, seeds 1–20:** see the table in the README. These seeds use the same generator with different random draws, so this checks that the thresholds aren't fitted to one random sequence. It doesn't check other kinds of data.
+**Robustness, seeds 1–20** (`vigil demo --seeds 20`, ~11 min): 100/100 caught on the day, 100/100 roots right, 4 incidents on 300 clean days (1.3 %), 700 findings → 168 incidents. These seeds use the same generator with different random draws, so this checks that the thresholds aren't fitted to one random sequence. It doesn't check other kinds of data.
 
 **Real data, read-only:** 7 daily backups of a working SQLite app database (106 tables after excluding internal `_*` tables): 12 findings. 6 were real schema migrations, 5 traced to one event worth checking, and 1 was a freshness flag on an irregular table. The first pass, before the timestamp-text fix and `--exclude`, gave 21 findings, and the drop is from removing noise, not from hiding signal.
 
@@ -65,3 +65,17 @@ Grouping: a table with findings and **no ancestor with findings** is a root. Eve
 - **Seasonality.** No weekday model yet. A Monday dip on a B2B table will look like a volume drop until there's a seasonal baseline.
 - **Thresholds are global.** Per-table sensitivity, and feedback ("this alert was noise"), would tune them over time.
 - **Only views are parsed for lineage.** Query-log mining (what actually reads what) is how large platforms build it.
+
+## 10. Preflight (shift-left)
+
+**Why build twice instead of parsing the diff.** Working out from a SQL diff what breaks means re-implementing name resolution, `SELECT *` expansion, CTEs and type inference. Preflight sidesteps all of it. It creates every model as a view in dependency order, once for the base branch and once for the PR, on the same source tables. DuckDB's binder then reports exactly which views fail and with what error. Output schemas come from `information_schema`. It's exact for anything DuckDB can bind.
+
+**Indirect impact** is the point. A model whose SQL is unchanged but which now fails to build, changes columns, or changes totals is reported as "caused upstream". That's the impact the PR author can't see in their own diff.
+
+**Cascades.** If `a` breaks, `b` and `c` (built on it) are not each reported with a confusing binder error. They're reported as "fails because `a` breaks first".
+
+**Data diff.** With a warehouse file (attached `READ_ONLY`), each surviving model's row count, numeric column totals (key-like columns such as `*_id` skipped, since summing ids means nothing) and null counts are compared at a 1 % threshold. It's an aggregate diff, not a row-by-row diff: it says *that* revenue moved −5.3 %, not *which* rows. A keyed row diff is the next step.
+
+**Sources vs models.** Contract rules on source tables are left to `vigil scan`. Preflight judges only what the PR can change.
+
+**One comment.** The PR comment carries an HTML marker. Each run finds and edits it instead of adding another.
