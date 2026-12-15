@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.duckdb
+*.duckdb.wal
+.pytest_cache/
+*.egg-info/
+vigil-report.*

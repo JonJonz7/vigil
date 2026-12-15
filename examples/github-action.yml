@@ -1,0 +1,19 @@
+# Run Vigil on every pull request and every night. Copy to .github/workflows/vigil.yml
+name: data-check
+on:
+  pull_request:
+  schedule: [{cron: "0 7 * * *"}]
+jobs:
+  vigil:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install "vigil-data @ git+https://github.com/JonJonz7/vigil"
+      - uses: actions/cache@v4            # baselines persist between runs
+        with:
+          path: .vigil.duckdb
+          key: vigil-history-${{ github.run_id }}
+          restore-keys: vigil-history-
+      - run: vigil scan duckdb:warehouse.duckdb --contract vigil.contract.toml --fail-on high
